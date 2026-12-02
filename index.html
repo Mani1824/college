@@ -41,3 +41,140 @@ svg text{font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;fill:#111}
 <div id="v3"><canvas id="c" aria-label="Interactive 3D model of the house"></canvas><div id="info"></div><div class="bar"><div class="row" id="r1"></div><div class="row" id="r2"></div></div></div>
 <main id="vd" hidden></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const PX=62.5,PY=40,SBW=3.3,SBE=4.6,SBN=8,SBS=2,FH=10,HW=PX-SBW-SBE,HD=PY-SBS-SBN,WH=FH-.5,CUT=3.5;
+const G=[["Parking bay",0,0,27.3,20],["Parking (north)",9,20,18.3,10],["Stair & Lift",0,20,9,10],["Work Hall",27.3,0,20,16],["CA Cabin",47.3,0,7.3,16],["Waiting",27.3,16,9,14],["Passage",36.3,16,5,7],["Toilet",36.3,23,5,7],["Meeting",41.3,16,13.3,14]];
+const F=[["Living / Dining",0,0,18,20],["Kitchen",18,0,9,14],["Pooja / Store",18,14,9,6],["Lobby",9,20,9,10],["Stair & Lift",0,20,9,10],["Common Toilet",18,20,5,10],["Passage",23,20,4,10],["Master Bedroom",27,0,14,16],["Master Bath",41,0,6,10],["Balcony",47,0,7.6,10],["Bedroom 2",27,16,14,14],["Bedroom 3",41,10,13.6,20]];
+const S=[["Stair & Lift",0,20,9,10],["Shared Lobby",9,20,18.3,10],["A: Bedroom 1",0,0,11,10],["A: Bath",11,0,5,10],["A: Kitchen",16,0,11.3,10],["A: Living / Dining",0,10,16,10],["A: Bedroom 2",16,10,11.3,10],["B: Master Bedroom",27.3,0,18,15],["B: Kitchen",45.3,0,9.3,15],["B: Living / Dining",27.3,15,13,15],["B: Master Bath",40.3,15,5,7],["B: Common Bath",40.3,22,5,8],["B: Bedroom 2",45.3,15,9.3,15]];
+const levels=[{s:"Ground",t:"Ground floor plan",sub:"Office and parking",r:G,c:0x4aa3c7},{s:"First",t:"First floor plan",sub:"3 BHK",r:F,c:0xf2a516},{s:"Second",t:"Second floor plan",sub:"Two 2 BHK flats (A and B)",r:S,c:0x6fb84a}];
+const KINDS={stair:["Stair / lift",0xe9a46b],park:["Parking",0x9aa5ae],bed:["Bedroom / cabin",0x7fa8d6],bath:["Bath / toilet",0x5fc3bd],kit:["Kitchen",0xf0c75e],live:["Living / work",0xb59fd8],circ:["Lobby / passage",0xd0d5da]};
+const kind=n=>/Stair/.test(n)?"stair":/Parking/.test(n)?"park":/Bed|Cabin/.test(n)?"bed":/Bath|Toilet/.test(n)?"bath":/Kitchen/.test(n)?"kit":/Living|Hall|Meeting|Waiting/.test(n)?"live":"circ";
+const hex=c=>"#"+c.toString(16).padStart(6,"0"),f1=n=>(Math.round(n*10)/10).toString(),area=r=>Math.round(r.reduce((a,q)=>a+q[3]*q[4],0));
+
+/* ===== 3D ===== */
+const cv=document.getElementById("c"),R=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;
+const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,1,1,600);
+sc.add(new THREE.HemisphereLight(0xffffff,0x667788,.8));
+const dl=new THREE.DirectionalLight(0xffffff,.85);dl.position.set(-30,90,50);dl.castShadow=true;dl.shadow.mapSize.set(2048,2048);
+Object.assign(dl.shadow.camera,{left:-80,right:80,top:80,bottom:-80,near:10,far:260});dl.shadow.bias=-.0006;dl.target.position.set(PX/2,0,-PY/2);sc.add(dl,dl.target);
+const P=(x,y,z)=>new THREE.Vector3(x,z,-y),edgeMats=[];
+const edgeMat=()=>{const m=new THREE.LineBasicMaterial({color:0x14212b,transparent:true,opacity:.7});edgeMats.push(m);return m};
+function label(text,sub,s){
+ const c=document.createElement("canvas"),x=c.getContext("2d"),f="600 40px Avenir Next,Segoe UI,system-ui,sans-serif",f2="400 30px Avenir Next,Segoe UI,system-ui,sans-serif";
+ x.font=f;const w1=x.measureText(text).width;x.font=f2;const w2=sub?x.measureText(sub).width:0;
+ const W=Math.ceil(Math.max(w1,w2)+44),H=sub?96:64;c.width=W;c.height=H;
+ x.fillStyle="rgba(255,255,255,.92)";x.fillRect(2,2,W-4,H-4);
+ x.fillStyle="#14212b";x.textAlign="center";x.textBaseline="middle";x.font=f;x.fillText(text,W/2,sub?32:H/2+1);
+ if(sub){x.fillStyle="#586674";x.font=f2;x.fillText(sub,W/2,68)}
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:false}));sp.scale.set(W/H*s,s,1);sp.renderOrder=5;return sp}
+const labelsAll=[];
+{const m=new THREE.Mesh(new THREE.PlaneGeometry(PX,PY).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x9db0a2,transparent:true,opacity:.5}));
+ m.position.set(PX/2,-.06,-PY/2);m.receiveShadow=true;sc.add(m);
+ const rd=new THREE.Mesh(new THREE.PlaneGeometry(18,PY+36).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x4b535b}));rd.position.set(-9,-.08,-PY/2);rd.receiveShadow=true;sc.add(rd);
+ const cl=new THREE.Line(new THREE.BufferGeometry().setFromPoints([P(-9,-18,-.05),P(-9,PY+18,-.05)]),new THREE.LineDashedMaterial({color:0xf2e6a0,dashSize:3,gapSize:2.5}));cl.computeLineDistances();sc.add(cl);
+ const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([P(0,0,0),P(PX,0,0),P(PX,PY,0),P(0,PY,0),P(0,0,0)]),new THREE.LineDashedMaterial({color:0x7a8791,dashSize:2,gapSize:1.2}));l.computeLineDistances();sc.add(l);
+ const a=label("Road (west)",null,2.4);a.position.set(-9,1,-PY/2);sc.add(a);const n=label("N ↑",null,3);n.position.set(PX/2,1,-PY-4);sc.add(n)}
+const groups=[],floors=[],walls=[],tot=[];
+levels.forEach((lv,i)=>{
+ const grp=new THREE.Group();grp.userData.z=i*FH;
+ const wm0=new THREE.MeshLambertMaterial({color:new THREE.Color(lv.c).lerp(new THREE.Color(0xffffff),.72),transparent:true,opacity:.9});
+ lv.r.forEach(([name,x,y,w,h])=>{
+  const k=kind(name),park=k==="park";
+  const fm=new THREE.Mesh(new THREE.BoxGeometry(w-.1,.5,h-.1),new THREE.MeshLambertMaterial({color:KINDS[k][1]}));
+  fm.position.set(SBW+x+w/2,.25,-(SBS+y+h/2));fm.receiveShadow=true;fm.userData={name,w,h,lv:lv.s,k};
+  fm.add(new THREE.LineSegments(new THREE.EdgesGeometry(fm.geometry),edgeMat()));grp.add(fm);floors.push(fm);
+  if(!park){const sh=new THREE.Shape(),t=.3,e=.05;
+   sh.moveTo(e,e);sh.lineTo(w-e,e);sh.lineTo(w-e,h-e);sh.lineTo(e,h-e);sh.lineTo(e,e);
+   const ho=new THREE.Path();ho.moveTo(e+t,e+t);ho.lineTo(e+t,h-e-t);ho.lineTo(w-e-t,h-e-t);ho.lineTo(w-e-t,e+t);ho.lineTo(e+t,e+t);sh.holes.push(ho);
+   const g=new THREE.ExtrudeGeometry(sh,{depth:WH,bevelEnabled:false});g.rotateX(-Math.PI/2);
+   const w3=new THREE.Mesh(g,wm0);w3.position.set(SBW+x,0,-(SBS+y));w3.castShadow=true;w3.add(new THREE.LineSegments(new THREE.EdgesGeometry(g,35),edgeMat()));grp.add(w3);walls.push(w3)}
+  const lb=label(name.replace(/^[AB]: /,""),`${w}′ × ${h}′`,2.3);lb.position.set(SBW+x+w/2,1.6,-(SBS+y+h/2));lb.visible=false;grp.add(lb);labelsAll.push(lb)});
+ tot.push(area(lv.r));sc.add(grp);groups.push(grp)});
+const roof=new THREE.Mesh(new THREE.BoxGeometry(HW+.8,.6,HD+.8),new THREE.MeshLambertMaterial({color:0xc9ced3}));
+roof.position.set(SBW+HW/2,WH+.3,-(SBS+HD/2));roof.castShadow=true;roof.visible=false;groups[2].add(roof);
+const ctr=new THREE.Vector3(PX/2-4,12,-PY/2),cur={th:-.9,ph:1,rad:120,x:ctr.x,z:ctr.z},goal={...cur};
+function place(){goal.ph=Math.max(.12,Math.min(1.52,goal.ph));goal.rad=Math.max(30,Math.min(240,goal.rad));
+ for(const k in cur)cur[k]+=(goal[k]-cur[k])*.14;
+ cam.position.set(cur.x+cur.rad*Math.sin(cur.ph)*Math.sin(cur.th),ctr.y+cur.rad*Math.cos(cur.ph),cur.z+cur.rad*Math.sin(cur.ph)*Math.cos(cur.th));cam.lookAt(cur.x,ctr.y,cur.z)}
+function view(th,ph,rad){const d=th-goal.th;goal.th+=Math.atan2(Math.sin(d),Math.cos(d));goal.ph=ph;goal.rad=rad;goal.x=ctr.x;goal.z=ctr.z}
+function size(){const w=innerWidth,h=innerHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();if(w<h)goal.rad=Math.max(goal.rad,140)}
+addEventListener("resize",size);
+function pan(dx,dy){const k=goal.rad*.0016,c=Math.cos(goal.th),s=Math.sin(goal.th);goal.x-=c*dx*k+s*dy*k;goal.z-=-s*dx*k-c*dy*k}
+const ptrs=new Map();let moved=0,pd0=0,pm0=null;
+const two=()=>{const a=[...ptrs.values()];return a.length<2?null:{d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y),x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}};
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+cv.addEventListener("pointerdown",e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,b:e.button});moved=0;const i=two();if(i){pd0=i.d;pm0=i}});
+cv.addEventListener("pointermove",e=>{const p=ptrs.get(e.pointerId);if(!p)return;
+ const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+ if(ptrs.size===2){const i=two();goal.rad*=pd0/i.d;pan(i.x-pm0.x,i.y-pm0.y);pd0=i.d;pm0=i;moved=9}
+ else{moved+=Math.abs(dx)+Math.abs(dy);if(p.b===2||e.shiftKey)pan(dx,dy);else{goal.th-=dx*.007;goal.ph-=dy*.007}}});
+const up=e=>{const n=ptrs.size;ptrs.delete(e.pointerId);if(n===1&&moved<6&&e.type==="pointerup")tap(e.clientX,e.clientY)};
+cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);
+cv.addEventListener("wheel",e=>{e.preventDefault();goal.rad*=1+e.deltaY*.0012},{passive:false});
+const ray=new THREE.Raycaster(),box=document.getElementById("info");let sel=null;
+const glow=(m,v)=>m&&m.material.emissive.setHex(v);
+function tap(x,y){ray.setFromCamera(new THREE.Vector2(x/innerWidth*2-1,-(y/innerHeight)*2+1),cam);
+ const h=ray.intersectObjects(floors.filter(m=>m.parent.visible))[0];glow(sel,0);sel=h?h.object:null;glow(sel,0x555555);show()}
+function show(){if(sel){const d=sel.userData;box.innerHTML=`<b>${d.name}</b><span>${d.lv} floor · ${d.w}′ × ${d.h}′ · ${Math.round(d.w*d.h)} sq ft · ${KINDS[d.k][0]}</span>`;return}
+ box.innerHTML=`<b>Tap a room for details</b><span>Built-up sq ft: ${levels.map((l,i)=>l.s+" "+tot[i]).join(" · ")}</span><div class="lg">${Object.values(KINDS).map(([n,c])=>`<span><i style="background:${hex(c)}"></i>${n}</span>`).join("")}</div>`}
+show();
+let explode=0,cut=false;
+function btn(host,t,fn,pr,cls){const b=document.createElement("button");b.textContent=t;if(cls)b.className=cls;
+ if(pr!==undefined){b.setAttribute("aria-pressed",pr);b.onclick=()=>{const on=b.getAttribute("aria-pressed")!=="true";b.setAttribute("aria-pressed",on);fn(on)}}else b.onclick=fn;
+ document.getElementById(host).appendChild(b);return b}
+levels.forEach((lv,i)=>btn("r1",lv.s,on=>{groups[i].visible=on;if(sel&&sel.parent===groups[i]){glow(sel,0);sel=null;show()}},true));
+btn("r1","Explode",on=>explode=on?1:0,false);btn("r1","Cutaway",on=>cut=on,false);
+btn("r1","Labels",on=>labelsAll.forEach(l=>l.visible=on),false);btn("r1","Roof",on=>roof.visible=on,false);
+btn("r2","Isometric",()=>view(-.9,1,120),undefined,"v");btn("r2","Top plan",()=>view(-1.5708,.12,105),undefined,"v");
+btn("r2","From road",()=>view(-1.5708,1.3,115),undefined,"v");btn("r2","South side",()=>view(0,1.3,115),undefined,"v");
+function theme(){const d=matchMedia("(prefers-color-scheme: dark)").matches;edgeMats.forEach(m=>m.color.setHex(d?0xdfe6ec:0x14212b))}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",theme);theme();
+let ws=1,on3=true;
+function loop(){requestAnimationFrame(loop);if(!on3)return;
+ groups.forEach((g,i)=>g.position.y+=(g.userData.z+explode*i*9-g.position.y)*.12);
+ ws+=((cut?CUT/WH:1)-ws)*.14;walls.forEach(w=>w.scale.y=Math.max(ws,.01));roof.position.y=WH*ws+.3;place();R.render(sc,cam)}
+
+/* ===== Drawings ===== */
+const kc={stair:"#e9a46b",park:"none",bed:"#7fa8d6",bath:"#5fc3bd",kit:"#f0c75e",live:"#b59fd8",circ:"#d0d5da"};
+const dim=(x1,y1,x2,y2,t)=>{const h=y1===y2,tk=(x,y)=>`<line x1="${x-4}" y1="${y+4}" x2="${x+4}" y2="${y-4}"/>`,mx=(x1+x2)/2,my=(y1+y2)/2;
+ return `<g stroke="#111"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>${tk(x1,y1)}${tk(x2,y2)}</g>`+(h?`<text x="${mx}" y="${y1-5}" font-size="11" text-anchor="middle">${t}</text>`:`<text transform="translate(${x1-6},${my}) rotate(-90)" font-size="11" text-anchor="middle">${t}</text>`)};
+const scaleBar=(x,y,s)=>`<g stroke="#111" stroke-width="1.5"><line x1="${x}" y1="${y}" x2="${x+10*s}" y2="${y}"/><line x1="${x}" y1="${y-5}" x2="${x}" y2="${y+5}"/><line x1="${x+5*s}" y1="${y-4}" x2="${x+5*s}" y2="${y+4}"/><line x1="${x+10*s}" y1="${y-5}" x2="${x+10*s}" y2="${y+5}"/></g><text x="${x}" y="${y+20}" font-size="11">0</text><text x="${x+5*s}" y="${y+20}" font-size="11" text-anchor="middle">5′</text><text x="${x+10*s}" y="${y+20}" font-size="11" text-anchor="end">10′</text>`;
+const north=`<g transform="translate(1040,95)"><circle r="22" fill="none" stroke="#111" stroke-width="1.5"/><path d="M0-20L7 10L0 4L-7 10Z" fill="#111"/><text y="-28" font-size="14" font-weight="700" text-anchor="middle">N</text></g>`;
+function sheet(no,title,sub,body,note){return `<section class="sheet"><svg viewBox="0 0 1100 780" role="img" aria-label="${title}"><defs><pattern id="h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="#9aa5ae"/></pattern></defs>
+<rect x="20" y="20" width="1060" height="740" fill="none" stroke="#111" stroke-width="2"/>${body}${north}
+<line x1="20" y1="670" x2="1080" y2="670" stroke="#111" stroke-width="2"/><line x1="740" y1="670" x2="740" y2="760" stroke="#111"/><line x1="930" y1="670" x2="930" y2="760" stroke="#111"/>
+<text x="40" y="705" font-size="22" font-weight="700">${title}</text><text x="40" y="730" font-size="13">${sub}</text>
+<text x="760" y="695" font-size="12">Plot 62.5′ × 40′ · road on west</text><text x="760" y="715" font-size="12">${note}</text>
+<text x="950" y="695" font-size="12">Sheet</text><text x="950" y="725" font-size="26" font-weight="700">${no} / 4</text></svg></section>`}
+function plan(rooms,s,ox,oy){let o="";
+ rooms.forEach(([n,x,y,w,h])=>{const k=kind(n),rx=ox+x*s,ry=oy-(y+h)*s,rw=w*s,rh=h*s;
+  o+=k==="park"?`<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="url(#h)" stroke="#111" stroke-dasharray="6 4"/>`:`<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${kc[k]}" fill-opacity=".38" stroke="#111" stroke-width="3"/>`;
+  if(k==="stair"){let l="";for(let i=1;i<10;i++)l+=`<line x1="${rx+rw*.12}" y1="${ry+rh*i/10}" x2="${rx+rw*.88}" y2="${ry+rh*i/10}"/>`;o+=`<g stroke="#111" stroke-width=".8" opacity=".6">${l}</g>`}
+  const nm=n.replace(/^[AB]: /,"").split(" / "),tag=/^[AB]: /.test(n)?n[0]+" · ":"",fs=Math.max(8,Math.min(12,rw/(Math.max(...nm.map(t=>t.length))*.62+1))),cx=rx+rw/2,cy=ry+rh/2-(nm.length-1)*fs*.5;
+  nm.forEach((t,i)=>o+=`<text class="lbl" x="${cx}" y="${cy+i*fs*1.15}" font-size="${fs}" font-weight="700" text-anchor="middle">${i?"":tag}${t}</text>`);
+  o+=`<text class="lbl" x="${cx}" y="${cy+nm.length*fs*1.15+fs*.2}" font-size="${Math.max(8,fs-1.5)}" text-anchor="middle">${f1(w)}′ × ${f1(h)}′</text>`});return o}
+let out="";
+{const s=12,px=228,pb=610,pt=pb-PY*s,pr=px+PX*s,hx=px+SBW*s,hb=pb-SBS*s,ht=hb-HD*s,hr=hx+HW*s,far=(3*HW*HD/(PX*PY)).toFixed(2);
+ out+=sheet(1,"Site plan","Plot, road, setbacks and house footprint",`<rect x="60" y="${pt-40}" width="${14*s}" height="${PY*s+80}" fill="#c9ced3"/>
+<line x1="${60+7*s}" y1="${pt-40}" x2="${60+7*s}" y2="${pb+40}" stroke="#fff" stroke-width="2" stroke-dasharray="14 10"/>
+<text transform="translate(${60+7*s+16},${(pt+pb)/2}) rotate(-90)" font-size="16" font-weight="700" text-anchor="middle">Road (west)</text>
+<rect x="${px}" y="${pt}" width="${PX*s}" height="${PY*s}" fill="#f3f6f2" stroke="#111" stroke-width="1.5" stroke-dasharray="10 5"/>
+<rect x="${hx}" y="${ht}" width="${HW*s}" height="${HD*s}" fill="url(#h)" stroke="#111" stroke-width="4"/>
+<text class="lbl" x="${(hx+hr)/2}" y="${(ht+hb)/2}" font-size="18" font-weight="700" text-anchor="middle">House footprint (3 floors)</text>
+<text class="lbl" x="${(hx+hr)/2}" y="${(ht+hb)/2+22}" font-size="14" text-anchor="middle">${f1(HW)}′ × ${f1(HD)}′</text>
+${dim(px,pb+26,pr,pb+26,"Plot width 62.5′")}${dim(pr+28,pb,pr+28,pt,"Plot depth 40′")}
+${dim(px,ht-14,hx,ht-14,"3.3′")}${dim(hr,ht-14,pr,ht-14,"4.6′")}${dim(hr+10,hb,hr+10,pb,"2.0′")}${dim(hr+10,pt,hr+10,ht,"8.0′")}${scaleBar(60,640,s)}`,`Built-up ${Math.round(3*HW*HD).toLocaleString()} sq ft · FAR ${far}`)}
+levels.forEach((lv,i)=>{const s=14,ox=168,oy=560;
+ out+=sheet(i+2,lv.t,lv.sub,plan(lv.r,s,ox,oy)+`<rect x="${ox}" y="${oy-HD*s}" width="${HW*s}" height="${HD*s}" fill="none" stroke="#111" stroke-width="5"/>`+dim(ox,oy+30,ox+HW*s,oy+30,f1(HW)+"′")+dim(ox+HW*s+30,oy,ox+HW*s+30,oy-HD*s,f1(HD)+"′")+scaleBar(60,630,s),`Rooms total ${tot[i]} sq ft`)});
+const vd=document.getElementById("vd");vd.innerHTML=out;
+
+/* ===== Tabs ===== */
+const tabs=[btn("tabs","3D model",()=>go(0),true),btn("tabs","Drawings",()=>go(1),false)];
+function go(i){on3=i===0;document.getElementById("v3").hidden=!on3;vd.hidden=on3;document.body.classList.toggle("d",!on3);
+ tabs.forEach((b,j)=>b.setAttribute("aria-pressed",j===i));document.querySelector("header h1").textContent=on3?"House model":"House drawings";scrollTo(0,0);if(on3)size()}
+tabs[1].insertAdjacentHTML("afterend",`<button onclick="print()" aria-label="Print drawings">Print</button>`);
+size();loop();
+</script>
+</body>
+</html>
